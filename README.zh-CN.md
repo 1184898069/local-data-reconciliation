@@ -6,9 +6,11 @@
 
 适用于数据迁移与实施、订单或付款核对、以及 QA 和数据工程版本比对；它不是通用表格分析器。
 
+发布范围已对照[三类受众的 10 个公开原始问题陈述](docs/research/2026-08-31-audience-evidence.md)核验。它们只能证明问题相关性，不能算作用户、客户或收入证据。
+
 ## 安装 Skill
 
-需要受支持的 Agent 和当前版 [Skills CLI](https://github.com/vercel-labs/skills)。安装工具使用 Node.js；对账运行时只使用 Python 3.11+ 标准库。
+需要受支持的 Agent 和当前版 [Skills CLI](https://github.com/vercel-labs/skills)。安装工具使用 Node.js；对账运行时只使用 Python 3.11+ 标准库。启动时会在隔离子进程中真实执行一次超限分配，验证 SQLite 内存临时存储和硬堆上限能力；不兼容构建会失败关闭。
 
 ```powershell
 npx skills add 1184898069/local-data-reconciliation -g -a codex -y
@@ -36,9 +38,9 @@ python scripts/reconcile.py --spec tests/fixtures/basic/spec.json --output recon
 
 ## 上限与证据
 
-默认保护上限为每侧 2 GiB、每侧 10,000,000 行、10 GiB SQLite 临时空间、100,000 条明细和 3,600 秒。它们是保护边界，不是已验证容量承诺。
+默认保护上限为每侧 2 GiB、每侧 10,000,000 行、10 GiB SQLite 工作数据库、100,000 条明细和 3,600 秒。SQLite 通过 `max_page_count` 硬性约束磁盘文件；瞬态 SQLite 结构保存在内存中，并受经实际探测的 256 MiB 硬堆上限约束。CSV/TSV 逻辑记录会在字段物化前限制总长度。它们是保护边界，不是已验证容量承诺。
 
-发布门槛会运行每侧 1,000,000 行的可复现合成评测，并在 `docs/evaluations/` 记录用时、进程峰值内存、SQLite 峰值大小、精确计数和输入哈希不变结果。生产使用前应查看与机器相关的实测证据。
+每侧 1,000,000 行的可复现合成评测已在 Windows 11、Python 3.12.10 上完成，用时 145.328 秒，子进程峰值内存 268,595,200 字节，工作数据库峰值 474,750,976 字节；精确计数一致，输入哈希保持不变。这个单机结果不是容量承诺。详见[评测记录](docs/evaluations/2026-08-31-results.md)和[结构化证据](docs/evaluations/large-eval.json)。
 
 运行确定性测试：
 
@@ -57,4 +59,3 @@ python -m unittest discover -s tests -v
 ## 许可证
 
 [MIT](LICENSE)。欢迎通过 GitHub Issues 提交可复现问题，示例中不得包含敏感数据。
-

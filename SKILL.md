@@ -5,11 +5,11 @@ description: Use when a user needs to reconcile two local CSV, TSV, or JSONL exp
 
 # Local Data Reconciliation
 
-Reconcile two structured exports locally with deterministic normalization, bounded resources, and auditable results. Inputs remain read-only and record values stay on the user's machine.
+Reconcile two structured exports locally with deterministic normalization, bounded resources, and auditable results. The script opens inputs read-only and never uploads them.
 
 ## Required Workflow
 
-1. Confirm that the user is authorized to inspect both files. Confirm their paths, formats, intended business key, compared fields, and output location. Inspect headers first; read a few rows only with permission and only when headers are insufficient.
+1. Confirm that the user is authorized to inspect both files. Confirm their paths, formats, intended business key, compared fields, and output location. Inspect delimited headers only. For JSONL, use a local key-only projection that prints property names and no values. Do not read sample values into model context; ask the user for formats or types when names are insufficient.
 2. Read [references/spec-format.md](references/spec-format.md) when forming or checking a specification. Propose explicit left/right mappings, normalization rules, and resource limits. Never infer all same-named columns.
 3. Show the complete specification and new output directory. Obtain explicit confirmation before writing the specification or running reconciliation.
 4. Run from the Skill directory:
@@ -22,8 +22,7 @@ Reconcile two structured exports locally with deterministic normalization, bound
 
 ## Safety Boundaries
 
-- Keep processing local. Do not upload, paste, or transmit input rows or `differences.jsonl`.
+- Keep processing local. Do not read sample values into model context or upload, paste, or transmit input rows or `differences.jsonl`.
 - Treat both inputs as read-only. Refuse an existing output directory instead of overwriting it.
 - Stop on missing columns, malformed values, empty keys, changed inputs, or resource-limit failures. Report `failure.json` and its exit code without presenting partial work as success.
 - Decline XLSX, Parquet, live database, cloud-storage, fuzzy matching, mutation, or payment workflows. Explain the boundary and ask for supported CSV, TSV, or JSONL exports.
-

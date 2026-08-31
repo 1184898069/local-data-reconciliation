@@ -45,6 +45,8 @@ class SkillContractTests(unittest.TestCase):
             self.assertIn(phrase, content)
         for exclusion in ("xlsx", "database", "fuzzy"):
             self.assertIn(exclusion, content)
+        self.assertIn("do not read sample values", content)
+        self.assertNotIn("read a few rows", content)
 
     def test_reference_defines_all_supported_rules_and_exit_codes(self) -> None:
         content = read("references/spec-format.md")

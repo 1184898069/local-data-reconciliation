@@ -1,0 +1,49 @@
+{
+  "actualCounts": {
+    "duplicateLeftKeys": 0,
+    "duplicateRightKeys": 0,
+    "extraRight": 1,
+    "leftRows": 1000000,
+    "matched": 999998,
+    "mismatch": 1,
+    "missingRight": 1,
+    "rightRows": 1000000
+  },
+  "actualOutput": {
+    "totalDifferences": 3,
+    "truncated": false,
+    "writtenRows": 3
+  },
+  "elapsedSeconds": 145.328,
+  "expectedCounts": {
+    "duplicateLeftKeys": 0,
+    "duplicateRightKeys": 0,
+    "extraRight": 1,
+    "leftRows": 1000000,
+    "matched": 999998,
+    "mismatch": 1,
+    "missingRight": 1,
+    "rightRows": 1000000
+  },
+  "expectedCountsMatch": true,
+  "generationSeconds": 2.328,
+  "inputBytes": {
+    "left": 16888907,
+    "right": 47888891,
+    "total": 64777798
+  },
+  "inputHashes": {
+    "left": "93c859bed945c88b495d08ae0f5e7ec55220ea53b7c9ff83dbd81688e9f0f393",
+    "right": "505b150aaf469e34e248947c328ba00b6e5e208226c9b6bf44f5e61e0b8a2412"
+  },
+  "inputHashesUnchanged": true,
+  "peakRssBytes": 268595200,
+  "peakTempBytes": 474750976,
+  "platform": "Windows-11-10.0.26200-SP0",
+  "pythonVersion": "3.12.10",
+  "recordedAt": "2026-08-31T09:02:46.345682Z",
+  "rowsPerSide": 1000000,
+  "runnerVersion": 1,
+  "toolExitCode": 0,
+  "toolVersion": "1.0.0"
+}

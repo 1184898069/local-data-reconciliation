@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -184,13 +188,26 @@ class ReconcileCliTests(unittest.TestCase):
             self.assertEqual(3, failure["processedCounts"]["leftRows"])
             self.assertEqual(["failure.json"], sorted(path.name for path in output.iterdir()))
 
+    def test_temp_limit_is_enforced_by_sqlite_page_cap(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            spec, _, _ = self.make_basic_case(root, {"maxTempBytes": 4096})
+            output = root / "out"
+
+            result = self.run_cli(spec, output)
+
+            self.assertEqual(3, result.returncode)
+            failure = json.loads((output / "failure.json").read_text(encoding="utf-8"))
+            self.assertEqual("TEMP_LIMIT_EXCEEDED", failure["code"])
+            self.assertEqual("maxTempBytes", failure["triggeredLimit"])
+
     def test_malformed_jsonl_reports_input_error_without_record_values(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             spec, _, right = self.make_basic_case(root)
             right.write_text(
                 '{"id":"1","total":"10","state":"paid","date":"2026-08-01","private":"secret-value"}\n'
-                "not-json\n",
+                '{"id":"2","total":"20","state":"pending","date":"2026-08-02","private":NaN}\n',
                 encoding="utf-8",
             )
 
@@ -199,6 +216,33 @@ class ReconcileCliTests(unittest.TestCase):
             self.assertEqual(2, result.returncode)
             self.assertIn("JSONL_INVALID", result.stderr)
             self.assertNotIn("secret-value", result.stderr)
+
+    def test_jsonl_decimal_literals_keep_full_precision(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            left = root / "left.jsonl"
+            right = root / "right.jsonl"
+            left.write_text('{"id":"1","amount":12345678901234567890.1}\n', encoding="utf-8")
+            right.write_text('{"id":"1","amount":12345678901234567890.2}\n', encoding="utf-8")
+            spec = root / "spec.json"
+            spec.write_text(
+                json.dumps(
+                    {
+                        "left": {"path": "left.jsonl", "format": "jsonl"},
+                        "right": {"path": "right.jsonl", "format": "jsonl"},
+                        "keys": [{"left": "id", "right": "id"}],
+                        "fields": [{"left": "amount", "right": "amount", "type": "decimal"}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = self.run_cli(spec, root / "out")
+
+            self.assertEqual(0, result.returncode, result.stderr)
+            report = json.loads((root / "out" / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(0, report["counts"]["matched"])
+            self.assertEqual(1, report["counts"]["mismatch"])
 
     def test_existing_output_directory_is_never_modified(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -264,11 +308,195 @@ class NormalizationTests(unittest.TestCase):
     def test_decimal_uses_numeric_equivalence_and_half_even_scale(self) -> None:
         self.assertEqual("10", self.module.normalize_value("10.00", {"type": "decimal"}, "left"))
         self.assertEqual("2.34", self.module.normalize_value("2.345", {"type": "decimal", "scale": 2}, "left"))
+        self.assertEqual("0.00", self.module.normalize_value("-0", {"type": "decimal", "scale": 2}, "left"))
+
+    def test_large_decimals_remain_exactly_distinct(self) -> None:
+        first = "123456789012345678901234567890"
+        second = "123456789012345678901234567891"
+        self.assertEqual(first, self.module.normalize_value(first, {"type": "decimal"}, "left"))
+        self.assertEqual(second, self.module.normalize_value(second, {"type": "decimal"}, "left"))
+
+    def test_extreme_values_fail_before_expanding_memory(self) -> None:
+        with self.assertRaises(self.module.ReconcileFailure) as decimal_error:
+            self.module.normalize_value("1e999999", {"type": "decimal"}, "left")
+        self.assertEqual("VALUE_TOO_LARGE", decimal_error.exception.code)
+        with self.assertRaises(self.module.ReconcileFailure) as text_error:
+            self.module.normalize_value(
+                "x" * (self.module.MAX_NORMALIZED_VALUE_CHARS + 1),
+                {"type": "text"},
+                "left",
+            )
+        self.assertEqual("VALUE_TOO_LARGE", text_error.exception.code)
 
     def test_date_uses_the_format_for_each_side(self) -> None:
         rule = {"type": "date", "leftFormat": "%Y/%m/%d", "rightFormat": "%d-%m-%Y"}
         self.assertEqual("2026-08-31", self.module.normalize_value("2026/08/31", rule, "left"))
         self.assertEqual("2026-08-31", self.module.normalize_value("31-08-2026", rule, "right"))
+
+    def test_final_hash_change_fails_even_when_metadata_is_stable(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            spec, _, _ = ReconcileCliTests().make_basic_case(root)
+            output = root / "out"
+            hashes = ["left-before", "right-before", "left-after", "right-before"]
+            with mock.patch.object(self.module, "hash_file", side_effect=hashes):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    result = self.module.main(["--spec", str(spec), "--output", str(output)])
+            self.assertEqual(5, result)
+            failure = json.loads((output / "failure.json").read_text(encoding="utf-8"))
+            self.assertEqual("INPUT_CHANGED", failure["code"])
+            self.assertEqual(["failure.json"], sorted(path.name for path in output.iterdir()))
+
+    def test_output_creation_race_never_cleans_foreign_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            spec, _, _ = ReconcileCliTests().make_basic_case(root)
+            output = root / "out"
+            original_mkdir = Path.mkdir
+
+            def raced_mkdir(path, mode=0o777, parents=False, exist_ok=False):
+                original_mkdir(path, mode=mode, parents=parents, exist_ok=exist_ok)
+                (path / "foreign.txt").write_text("keep", encoding="utf-8")
+                raise FileExistsError
+
+            with mock.patch.object(Path, "mkdir", new=raced_mkdir):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    result = self.module.main(["--spec", str(spec), "--output", str(output)])
+
+            self.assertEqual(2, result)
+            self.assertEqual("keep", (output / "foreign.txt").read_text(encoding="utf-8"))
+            self.assertEqual(["foreign.txt"], sorted(path.name for path in output.iterdir()))
+
+    def test_sqlite_disk_and_heap_limits_are_enforced(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            database = root / ".work.sqlite3"
+            disk_limit = 64 * 1024 * 1024
+            connection = self.module.create_database(database, disk_limit)
+            try:
+                configured = connection.execute("PRAGMA temp_store").fetchone()
+                self.assertIsNotNone(configured)
+                self.assertEqual(2, configured[0])
+                heap_limit = connection.execute("PRAGMA hard_heap_limit").fetchone()[0]
+                self.assertGreater(heap_limit, 0)
+                self.assertLessEqual(heap_limit, self.module.MAX_SQLITE_HEAP_BYTES)
+                page_size = connection.execute("PRAGMA page_size").fetchone()[0]
+                max_pages = connection.execute("PRAGMA max_page_count").fetchone()[0]
+                self.assertLessEqual(page_size * max_pages, disk_limit)
+                scratch = root / "etilqs_test"
+                scratch.write_bytes(b"1234567")
+                self.assertGreaterEqual(self.module.temp_bytes(database), database.stat().st_size + 7)
+            finally:
+                connection.close()
+
+    def test_sqlite_forced_file_temp_fails_closed(self) -> None:
+        class ForcedFileTemp:
+            """模拟编译时强制临时数据写入外部文件的 SQLite 运行时。"""
+
+            def execute(self, sql):
+                if sql == "PRAGMA temp_store":
+                    return mock.Mock(fetchone=lambda: (2,))
+                if sql == "PRAGMA compile_options":
+                    return mock.Mock(fetchall=lambda: [("TEMP_STORE=0",)])
+                return mock.Mock()
+
+            def executescript(self, _sql):
+                return None
+
+            def close(self):
+                return None
+
+        with tempfile.TemporaryDirectory() as temp:
+            database = Path(temp) / ".work.sqlite3"
+            with mock.patch.object(self.module.sqlite3, "connect", return_value=ForcedFileTemp()):
+                with self.assertRaises(self.module.ReconcileFailure) as error:
+                    self.module.create_database(database)
+        self.assertEqual("SQLITE_MEMORY_GUARD_UNAVAILABLE", error.exception.code)
+        self.assertNotIn("temp_store_directory", SCRIPT.read_text(encoding="utf-8"))
+
+    def test_sqlite_memory_guard_probe_must_reject_real_overallocation(self) -> None:
+        fake_subprocess = mock.Mock(run=mock.Mock(return_value=mock.Mock(returncode=1)))
+        with mock.patch.object(self.module, "_sqlite_memory_guard_verified", False, create=True):
+            with mock.patch.object(self.module, "subprocess", fake_subprocess, create=True):
+                with self.assertRaises(self.module.ReconcileFailure) as error:
+                    self.module.verify_sqlite_memory_guard()
+        self.assertEqual("SQLITE_MEMORY_GUARD_UNAVAILABLE", error.exception.code)
+
+    def test_delimited_record_and_column_bounds_apply_before_projection(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            oversized = root / "oversized.csv"
+            oversized.write_text('id,note\n1,"' + "x" * 40 + '"\n', encoding="utf-8")
+            file_spec = {"path": oversized, "format": "csv", "encoding": "utf-8"}
+            with mock.patch.object(self.module, "MAX_DELIMITED_RECORD_CHARS", 32, create=True):
+                with self.assertRaises(self.module.ReconcileFailure) as record_error:
+                    list(self.module.iter_rows(file_spec, ["id", "note"], "left"))
+            self.assertEqual("DELIMITED_RECORD_TOO_LARGE", record_error.exception.code)
+
+            wide = root / "wide.csv"
+            wide.write_text("a,b,c\n1,2,3\n", encoding="utf-8")
+            file_spec["path"] = wide
+            with mock.patch.object(self.module, "MAX_DELIMITED_COLUMNS", 2, create=True):
+                with self.assertRaises(self.module.ReconcileFailure) as column_error:
+                    list(self.module.iter_rows(file_spec, ["a"], "left"))
+            self.assertEqual("DELIMITED_COLUMN_LIMIT_EXCEEDED", column_error.exception.code)
+
+    def test_delimited_unclosed_quote_fails_closed(self) -> None:
+        """截断的带引号字段必须报错，不能生成看似完整的对账结果。"""
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "truncated.csv"
+            path.write_text('id,note\n1,"unterminated\ncontinued', encoding="utf-8")
+            file_spec = {"path": path, "format": "csv", "encoding": "utf-8"}
+
+            with self.assertRaises(self.module.ReconcileFailure) as error:
+                list(self.module.iter_rows(file_spec, ["id", "note"], "left"))
+
+        self.assertEqual("DELIMITED_INVALID", error.exception.code)
+
+    def test_normalized_record_limit_stops_before_accumulating_later_fields(self) -> None:
+        row = {"id": "1", "a": "a", "b": "b", "c": "c"}
+        spec = {
+            "keys": [{"left": "id", "normalize": {}}],
+            "fields": [
+                {"left": "a"},
+                {"left": "b"},
+                {"left": "c"},
+            ],
+        }
+        normalized = iter(("k", "x" * 60, "y" * 60))
+
+        def bounded_normalize(*_args):
+            return next(normalized)
+
+        with mock.patch.object(self.module, "MAX_NORMALIZED_RECORD_BYTES", 100):
+            with mock.patch.object(self.module, "normalize_value", side_effect=bounded_normalize) as normalize:
+                with self.assertRaises(self.module.ReconcileFailure) as error:
+                    self.module.normalize_record(row, 2, spec, "left")
+        self.assertEqual("RECORD_TOO_LARGE", error.exception.code)
+        self.assertEqual(3, normalize.call_count)
+
+    def test_runtime_limit_interrupts_work_inside_sqlite(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            spec, _, _ = ReconcileCliTests().make_basic_case(root, {"maxRuntimeSeconds": 1})
+            output = root / "out"
+
+            def slow_sql(connection, check):
+                connection.execute(
+                    "WITH RECURSIVE counter(value) AS ("
+                    "VALUES(0) UNION ALL SELECT value + 1 FROM counter WHERE value < 20000000"
+                    ") SELECT SUM(value) FROM counter"
+                ).fetchone()
+                return {}
+
+            started = time.monotonic()
+            with mock.patch.object(self.module, "build_counts", side_effect=slow_sql):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    result = self.module.main(["--spec", str(spec), "--output", str(output)])
+            self.assertEqual(3, result)
+            self.assertLess(time.monotonic() - started, 5)
+            failure = json.loads((output / "failure.json").read_text(encoding="utf-8"))
+            self.assertEqual("RUNTIME_LIMIT_EXCEEDED", failure["code"])
 
 
 if __name__ == "__main__":

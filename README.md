@@ -6,9 +6,11 @@ Reconcile two local CSV, TSV, or JSONL exports by explicit business keys. The to
 
 It is intended for migration and implementation teams, finance and operations staff comparing orders or payments, and QA or data engineers comparing system versions. It is not a generic spreadsheet analyzer.
 
+The release scope was checked against [ten original public problem statements across those three segments](docs/research/2026-08-31-audience-evidence.md). They establish problem relevance only; they are not users, customers, or revenue evidence.
+
 ## Install The Skill
 
-Requires a supported agent and the current [Skills CLI](https://github.com/vercel-labs/skills). The installer uses Node.js; the reconciliation runtime itself uses only Python 3.11+ standard-library modules.
+Requires a supported agent and the current [Skills CLI](https://github.com/vercel-labs/skills). The installer uses Node.js; the reconciliation runtime itself uses only Python 3.11+ standard-library modules. At startup an isolated overallocation probe verifies memory-backed SQLite temporary storage and the hard SQLite heap limit; incompatible builds fail closed.
 
 ```powershell
 npx skills add 1184898069/local-data-reconciliation -g -a codex -y
@@ -36,9 +38,9 @@ Duplicate keys are reported and excluded from one-to-one field comparison. When 
 
 ## Limits And Evidence
 
-Default guards are 2 GiB per input, 10,000,000 rows per side, 10 GiB of SQLite scratch space, 100,000 detail rows, and 3,600 seconds. They are protection limits, not a capacity claim.
+Default guards are 2 GiB per input, 10,000,000 rows per side, 10 GiB of SQLite working-database space, 100,000 detail rows, and 3,600 seconds. SQLite enforces the disk limit with `max_page_count`; transient SQLite structures stay in memory under a verified 256 MiB hard heap limit. CSV/TSV logical records are capped before field materialization. These are protection limits, not a capacity claim.
 
-The release gate runs a reproducible 1,000,000-row-per-side synthetic evaluation and records elapsed time, peak process memory, peak SQLite size, exact counts, and unchanged hashes under `docs/evaluations/`. Consult that machine-specific evidence before choosing production limits.
+A reproducible 1,000,000-row-per-side synthetic run completed on Windows 11 with Python 3.12.10 in 145.328 seconds. It measured 268,595,200 bytes peak child RSS and 474,750,976 bytes peak working-database storage; exact counts matched and input hashes stayed unchanged. This single-machine result is not a capacity claim. See [the evaluation record](docs/evaluations/2026-08-31-results.md) and [raw structured evidence](docs/evaluations/large-eval.json).
 
 Run the deterministic suite with:
 
@@ -57,4 +59,3 @@ The complete JSON contract is in [references/spec-format.md](references/spec-for
 ## License
 
 [MIT](LICENSE). Contributions and reproducible bug reports are welcome through GitHub Issues after checking that examples contain no sensitive data.
-

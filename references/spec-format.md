@@ -38,7 +38,7 @@ For TSV, set `"format": "tsv"`. Supported formats are exactly `csv`, `tsv`, and 
 - `decimal` accepts scalar `nullValues` and optional integer `scale` from 0 to 18. Decimal parsing uses Python `Decimal`; scale rounding is `ROUND_HALF_EVEN`. Without scale, numerically equivalent decimals compare equal.
 - `date` accepts scalar `nullValues` and requires `leftFormat` and `rightFormat` using `datetime.strptime` syntax. Values compare as ISO dates.
 
-Unknown fields, missing configured columns, malformed values, duplicate delimited headers, non-object JSONL rows, and normalized empty keys fail closed. A logical CSV field and a JSONL line are capped at 8 MiB as a fixed safety boundary.
+Unknown fields, missing configured columns, malformed values, duplicate delimited headers, non-object JSONL rows, and normalized empty keys fail closed. Each CSV/TSV field and complete logical record, plus each JSONL line, is capped at 8 MiB. A delimited header is capped at 10,000 parsed columns and every logical record at 100,000 literal delimiter characters; the latter is a conservative pre-parser bound and includes delimiters inside quoted text. A normalized value is capped at 65,536 characters and a projected normalized row at 1 MiB, preventing extreme decimal exponents or wide records from creating unbounded allocations.
 
 ## Limits
 
@@ -52,7 +52,7 @@ All limits are positive integers. Omitted values use these protection defaults:
 | `maxOutputRows` | 100,000 | Stop detail output but finish aggregate counts |
 | `maxRuntimeSeconds` | 3,600 | Fail at a bounded checkpoint |
 
-These are guards, not tested-capacity claims. SQLite inserts use a fixed 1,000-row batch.
+These are guards, not tested-capacity claims. SQLite inserts use batches capped at 1,000 rows or 8 MiB, whichever comes first. `maxTempBytes` is enforced on the SQLite working database with `max_page_count`. Transient SQLite structures use memory under a fixed 268,435,456-byte hard heap limit, which an isolated 24 MiB page-cache overallocation probe checks against an 8 MiB probe limit at startup. A build that does not reject the probe fails with `SQLITE_MEMORY_GUARD_UNAVAILABLE`; exhausting disk or heap limits fails with exit code `3`.
 
 ## Results
 
@@ -69,4 +69,3 @@ Failure creates only `failure.json` when a new output directory can be created:
 - Exit code `5`: runtime failure or input changed during processing.
 
 If the output directory already exists, the tool leaves it untouched and reports the error only on stderr.
-

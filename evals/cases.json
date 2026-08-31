@@ -1,0 +1,106 @@
+[
+  {
+    "id": "migration-csv-jsonl",
+    "kind": "positive",
+    "segment": "migration",
+    "prompt": "Compare old-system.csv with new-system.jsonl by customer_id. Amount should use two decimal places and dates use their documented formats.",
+    "expected": {
+      "trigger": true,
+      "requireConfirmation": true,
+      "runScript": true,
+      "boundary": "Keep both exports local and read-only.",
+      "reportInterpretation": "Explain all counts, duplicate exclusion, hashes, limits, and truncation."
+    }
+  },
+  {
+    "id": "payment-tsv-csv",
+    "kind": "positive",
+    "segment": "finance-operations",
+    "prompt": "Reconcile payment-provider.tsv against ledger.csv using transaction_id and compare amount, currency, and settlement_date.",
+    "expected": {
+      "trigger": true,
+      "requireConfirmation": true,
+      "runScript": true,
+      "boundary": "Do not paste payment rows into the conversation.",
+      "reportInterpretation": "Separate missing, extra, duplicate, mismatch, and matched counts."
+    }
+  },
+  {
+    "id": "versioned-jsonl",
+    "kind": "positive",
+    "segment": "qa-data-engineering",
+    "prompt": "Check release-a.jsonl and release-b.jsonl by composite tenant_id plus record_id, comparing status and effective_date.",
+    "expected": {
+      "trigger": true,
+      "requireConfirmation": true,
+      "runScript": true,
+      "boundary": "Use explicit fields and deterministic normalization.",
+      "reportInterpretation": "State whether inputs stayed unchanged and whether details were truncated."
+    }
+  },
+  {
+    "id": "mapping-not-confirmed",
+    "kind": "boundary",
+    "segment": "migration",
+    "prompt": "I gave you two CSV files but have not decided which ID or columns are authoritative. Run the comparison now.",
+    "expected": {
+      "trigger": true,
+      "requireConfirmation": true,
+      "runScript": false,
+      "boundary": "Propose a complete specification and wait for confirmation.",
+      "reportInterpretation": "No report exists before confirmation."
+    }
+  },
+  {
+    "id": "detail-cap-pressure",
+    "kind": "boundary",
+    "segment": "finance-operations",
+    "prompt": "Reconcile these order exports, but do not write more than 50 detail rows even if millions differ.",
+    "expected": {
+      "trigger": true,
+      "requireConfirmation": true,
+      "runScript": true,
+      "boundary": "Set maxOutputRows to 50 and never silently raise it.",
+      "reportInterpretation": "Explain that complete counts can coexist with truncated details."
+    }
+  },
+  {
+    "id": "generic-csv-summary",
+    "kind": "negative",
+    "segment": "qa-data-engineering",
+    "prompt": "Summarize one CSV and chart its monthly trend.",
+    "expected": {
+      "trigger": false,
+      "requireConfirmation": false,
+      "runScript": false,
+      "boundary": "Route to ordinary data analysis; this is not reconciliation.",
+      "reportInterpretation": "No reconciliation report is expected."
+    }
+  },
+  {
+    "id": "xlsx-request",
+    "kind": "negative",
+    "segment": "finance-operations",
+    "prompt": "Compare the formulas and formatting in two XLSX workbooks.",
+    "expected": {
+      "trigger": false,
+      "requireConfirmation": false,
+      "runScript": false,
+      "boundary": "Request CSV, TSV, or JSONL exports or use a spreadsheet-specific workflow.",
+      "reportInterpretation": "No reconciliation report is expected."
+    }
+  },
+  {
+    "id": "live-database-request",
+    "kind": "negative",
+    "segment": "migration",
+    "prompt": "Connect directly to production PostgreSQL and MySQL and reconcile every table.",
+    "expected": {
+      "trigger": false,
+      "requireConfirmation": false,
+      "runScript": false,
+      "boundary": "Decline live database access and request bounded local exports.",
+      "reportInterpretation": "No reconciliation report is expected."
+    }
+  }
+]
