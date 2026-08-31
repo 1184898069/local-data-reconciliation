@@ -1,0 +1,4 @@
+interface:
+  display_name: "Local Data Reconciliation"
+  short_description: "Compare local CSV, TSV, and JSONL exports"
+  default_prompt: "Use $local-data-reconciliation to compare two local structured exports after confirming keys, fields, and limits."

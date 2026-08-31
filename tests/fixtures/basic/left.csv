@@ -1,0 +1,6 @@
+order_id,amount,status,posted_on
+1,10.0, PAID ,2026/08/01
+2,20,pending,2026/08/02
+2,20,pending,2026/08/02
+3,30,refund,2026/08/03
+4,40,paid,2026/08/04

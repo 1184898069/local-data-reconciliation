@@ -1,0 +1,12 @@
+{
+  "left": {"path": "left.csv", "format": "csv"},
+  "right": {"path": "right.jsonl", "format": "jsonl", "encoding": "utf-8"},
+  "keys": [
+    {"left": "order_id", "right": "id", "normalize": {"trim": true}}
+  ],
+  "fields": [
+    {"left": "amount", "right": "total", "type": "decimal", "scale": 2},
+    {"left": "status", "right": "state", "type": "text", "trim": true, "casefold": true},
+    {"left": "posted_on", "right": "date", "type": "date", "leftFormat": "%Y/%m/%d", "rightFormat": "%Y-%m-%d"}
+  ]
+}
